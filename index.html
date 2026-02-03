@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PhotoBooth Clone | Capture & Create</title>
+    <style>
+        :root {
+            --bg: #0f172a;
+            --card: #1e293b;
+            --accent: #ec4899;
+            --text: #f8fafc;
+            --frame-color: #ffffff;
+        }
+        body { font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); margin: 0; display: flex; flex-direction: column; align-items: center; min-height: 100vh; }
+        
+        header { padding: 20px; text-align: center; }
+        .main-container { display: flex; flex-wrap: wrap; gap: 40px; justify-content: center; padding: 20px; width: 100%; max-width: 1200px; }
+
+        /* Camera Section */
+        .camera-box { position: relative; background: var(--card); border-radius: 20px; padding: 10px; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.3); }
+        video { width: 480px; height: 360px; background: #000; border-radius: 12px; transform: scaleX(-1); }
+        #countdown { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 100px; font-weight: 800; color: white; text-shadow: 0 0 20px rgba(0,0,0,0.5); display: none; }
+        #flash { position: absolute; inset: 0; background: white; opacity: 0; pointer-events: none; transition: opacity 0.1s; border-radius: 12px; }
+
+        /* Preview Section */
+        .strip-preview { display: flex; flex-direction: column; align-items: center; gap: 15px; }
+        #strip-canvas { border-radius: 4px; box-shadow: 0 10px 15px rgba(0,0,0,0.5); background: var(--frame-color); width: 160px; height: auto; }
+
+        /* Controls */
+        .controls { display: flex; flex-direction: column; gap: 15px; width: 300px; }
+        button { background: var(--accent); color: white; border: none; padding: 15px; border-radius: 10px; font-weight: bold; cursor: pointer; font-size: 1rem; transition: 0.2s; }
+        button:hover { filter: brightness(1.2); transform: translateY(-2px); }
+        button:disabled { background: #475569; cursor: not-allowed; }
+        .color-picker { display: flex; align-items: center; gap: 10px; background: var(--card); padding: 10px; border-radius: 10px; }
+        input[type="color"] { border: none; width: 40px; height: 40px; cursor: pointer; background: none; }
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>📸 PhotoBooth-IO <span style="color:var(--accent)">Clone</span></h1>
+    <p>Capture 4 moments. Create one strip.</p>
+</header>
+
+<div class="main-container">
+    <div class="camera-box">
+        <video id="video" autoplay playsinline></video>
+        <div id="countdown">3</div>
+        <div id="flash"></div>
+        <div style="margin-top: 15px; text-align: center;">
+            <button id="start-btn">Start Session</button>
+        </div>
+    </div>
+
+    <div class="controls">
+        <h3>Customize Strip</h3>
+        <div class="color-picker">
+            <label>Frame Color:</label>
+            <input type="color" id="frameColor" value="#ffffff">
+        </div>
+        <button id="download-btn" style="background: #10b981;" disabled>Download Strip</button>
+        <p style="font-size: 0.8rem; color: #94a3b8;">* All photos are processed locally. We never store your data.</p>
+    </div>
+
+    <div class="strip-preview">
+        <h3>Preview</h3>
+        <canvas id="strip-canvas"></canvas>
+    </div>
+</div>
+
+<canvas id="capture-canvas" style="display:none;"></canvas>
+
+<script>
+    const video = document.getElementById('video');
+    const startBtn = document.getElementById('start-btn');
+    const downloadBtn = document.getElementById('download-btn');
+    const stripCanvas = document.getElementById('strip-canvas');
+    const stripCtx = stripCanvas.getContext('2d');
+    const countdownEl = document.getElementById('countdown');
+    const flashEl = document.getElementById('flash');
+    const frameColorInput = document.getElementById('frameColor');
+
+    let photos = [];
+    const STRIP_WIDTH = 400;
+    const PHOTO_HEIGHT = 300;
+    const PADDING = 20;
+
+    // 1. Initialize Camera
+    async function setupCamera() {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+            video.srcObject = stream;
+        } catch (err) {
+            alert("Camera access denied. Please enable it to use the photobooth.");
+        }
+    }
+
+    // 2. The Taking-Photo Logic
+    async function startSession() {
+        photos = [];
+        startBtn.disabled = true;
+        downloadBtn.disabled = true;
+
+        for (let i = 0; i < 4; i++) {
+            await runCountdown(3);
+            takePhoto();
+            triggerFlash();
+            updateStrip();
+        }
+
+        startBtn.disabled = false;
+        downloadBtn.disabled = false;
+    }
+
+    function runCountdown(seconds) {
+        return new Promise(resolve => {
+            let count = seconds;
+            countdownEl.style.display = 'block';
+            countdownEl.innerText = count;
+            
+            const timer = setInterval(() => {
+                count--;
+                if (count > 0) {
+                    countdownEl.innerText = count;
+                } else {
+                    clearInterval(timer);
+                    countdownEl.style.display = 'none';
+                    resolve();
+                }
+            }, 1000);
+        });
+    }
+
+    function triggerFlash() {
+        flashEl.style.opacity = '1';
+        setTimeout(() => flashEl.style.opacity = '0', 100);
+    }
+
+    function takePhoto() {
+        const tempCanvas = document.createElement('canvas');
+        tempCanvas.width = 640;
+        tempCanvas.height = 480;
+        const ctx = tempCanvas.getContext('2d');
+        
+        // Mirror the image back to normal for the saved file
+        ctx.translate(tempCanvas.width, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(video, 0, 0, 640, 480);
+        
+        photos.push(tempCanvas);
+    }
+
+    // 3. Drawing the Strip
+    function updateStrip() {
+        const frameColor = frameColorInput.value;
+        const totalHeight = (PHOTO_HEIGHT * photos.length) + (PADDING * (photos.length + 1));
+        
+        stripCanvas.width = STRIP_WIDTH;
+        stripCanvas.height = totalHeight;
+
+        // Background / Frame
+        stripCtx.fillStyle = frameColor;
+        stripCtx.fillRect(0, 0, stripCanvas.width, stripCanvas.height);
+
+        // Draw each photo
+        photos.forEach((photo, index) => {
+            const y = PADDING + (index * (PHOTO_HEIGHT + PADDING));
+            const x = PADDING;
+            const drawW = STRIP_WIDTH - (PADDING * 2);
+            const drawH = PHOTO_HEIGHT;
+            
+            stripCtx.drawImage(photo, x, y, drawW, drawH);
+        });
+    }
+
+    // 4. Download Logic
+    downloadBtn.addEventListener('click', () => {
+        const link = document.createElement('a');
+        link.download = 'my-photostrip.png';
+        link.href = stripCanvas.toDataURL('image/png');
+        link.click();
+    });
+
+    frameColorInput.addEventListener('input', updateStrip);
+    startBtn.addEventListener('click', startSession);
+
+    setupCamera();
+</script>
+
+</body>
+</html>
